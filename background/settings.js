@@ -14,11 +14,6 @@ export const settings = {
   ...DEFAULT_SETTINGS,
   isPaused: true,
   autoCaptureDownloads: false,
-  // When (ms since 1970) capture mode last started watching: when it was
-  // switched on, or when the add-on started. Not saved. Capture mode leaves
-  // alone any download that began before this, so a download that was already
-  // running is never cancelled.
-  captureWatchingSince: Date.now(),
 };
 
 // The names of everything this file keeps track of in storage.
@@ -59,15 +54,15 @@ export function applySettingChanges(changes) {
     settings.isPaused = changes.isPaused.newValue;
   }
 
-  // Turning capture mode on or off needs no other reaction: the capture code
-  // checks this value each time a download starts.
+  // The capture code checks this value each time a download starts. When it is
+  // switched on, the caller also has the capture code note which downloads are
+  // already in Firefox's list, so those are never touched.
+  let captureChanged = false;
   if (changes.autoCaptureDownloads !== undefined) {
-    const wasOn = settings.autoCaptureDownloads;
-    settings.autoCaptureDownloads = changes.autoCaptureDownloads.newValue === true;
-    if (settings.autoCaptureDownloads && !wasOn) {
-      settings.captureWatchingSince = Date.now();
-    }
+    const isOn = changes.autoCaptureDownloads.newValue === true;
+    captureChanged = isOn !== settings.autoCaptureDownloads;
+    settings.autoCaptureDownloads = isOn;
   }
 
-  return { settingsChanged, pauseChanged };
+  return { settingsChanged, pauseChanged, captureChanged };
 }

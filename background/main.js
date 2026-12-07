@@ -19,7 +19,7 @@
 import { SETTING_KEYS, applyStoredSettings, applySettingChanges, settings } from "./settings.js";
 import { restoreQueue, onQueueChanged } from "./queue-store.js";
 import { processQueue, handleDownloadChanged, onDownloadFinished } from "./download-runner.js";
-import { handleDownloadCreated } from "./download-capture.js";
+import { handleDownloadCreated, rememberExistingDownloads, captureLog } from "./download-capture.js";
 import { handleFileFinished } from "./folder-tasks.js";
 import { createContextMenus, handleMenuClick, handleKeyboardShortcut } from "./menus.js";
 import { handleMessage } from "./messages.js";
@@ -35,12 +35,11 @@ browser.contextMenus.onClicked.addListener(handleMenuClick);
 browser.commands.onCommand.addListener(handleKeyboardShortcut);
 browser.downloads.onChanged.addListener(handleDownloadChanged);
 browser.downloads.onCreated.addListener(handleDownloadCreated);
-
-// Shows in the add-on's console (about:debugging > Inspect), so you can tell
-// the newest code is the one running after a reload.
-console.log("Download Queue Manager started (capture mode check 4: cancels are verified)");
 browser.runtime.onMessage.addListener(handleMessage);
 browser.storage.local.onChanged.addListener(handleStorageChanged);
+
+// Capture mode leaves alone every download already in Firefox's list right now.
+rememberExistingDownloads("add-on started");
 
 // Load the settings and the queue saved last time, then carry on where we left off.
 browser.storage.local
@@ -48,6 +47,7 @@ browser.storage.local
   .then((stored) => {
     applyStoredSettings(stored);
     restoreQueue(stored);
+    logCaptureStartup();
     updateBadge();
     processQueue(); // does nothing if paused
   });
@@ -55,11 +55,39 @@ browser.storage.local
 // The popup and options page change settings (and pause/resume) by writing to
 // storage. This picks those changes up straight away.
 function handleStorageChanged(changes) {
-  const { settingsChanged, pauseChanged } = applySettingChanges(changes);
+  const { settingsChanged, pauseChanged, captureChanged } = applySettingChanges(changes);
+
+  if (captureChanged) {
+    captureLog(`Capture mode switched ${settings.autoCaptureDownloads ? "ON" : "OFF"}`);
+    if (settings.autoCaptureDownloads) rememberExistingDownloads("capture mode switched on");
+  }
 
   if (pauseChanged || settingsChanged) {
     // Resuming starts downloads; pausing just updates the badge.
     // A higher "max active downloads" may also let more files start now.
     processQueue();
   }
+}
+
+// Writes the start-up facts about capture mode to the add-on's console
+// (about:debugging > this add-on > Inspect > Console), so a test run shows at
+// once which version is loaded and whether capture mode can work.
+function logCaptureStartup() {
+  captureLog("Download Queue Manager started. Capture code version: check 5 (full logging)");
+  captureLog(`Capture mode is ${settings.autoCaptureDownloads ? "ON" : "OFF"}. Queue is ${settings.isPaused ? "paused" : "running"}.`);
+
+  if (!browser.downloads.onCreated.hasListener(handleDownloadCreated)) {
+    console.error("[Capture] The download listener is NOT registered, so capture mode can't see any download!");
+  } else {
+    captureLog("Listening for new downloads.");
+  }
+
+  browser.extension.isAllowedIncognitoAccess().then((allowed) => {
+    captureLog(
+      allowed
+        ? "Allowed in private windows: yes."
+        : "Allowed in private windows: NO. Downloads in private windows are invisible to the add-on. " +
+            "Fix: about:addons > Download Queue Manager > Run in Private Windows > Allow."
+    );
+  });
 }
