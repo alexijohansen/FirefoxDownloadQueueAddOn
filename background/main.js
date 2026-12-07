@@ -35,6 +35,10 @@ browser.contextMenus.onClicked.addListener(handleMenuClick);
 browser.commands.onCommand.addListener(handleKeyboardShortcut);
 browser.downloads.onChanged.addListener(handleDownloadChanged);
 browser.downloads.onCreated.addListener(handleDownloadCreated);
+
+// Shows in the add-on's console (about:debugging > Inspect), so you can tell
+// the newest code is the one running after a reload.
+console.log("Download Queue Manager started (capture mode check 4: cancels are verified)");
 browser.runtime.onMessage.addListener(handleMessage);
 browser.storage.local.onChanged.addListener(handleStorageChanged);
 

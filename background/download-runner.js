@@ -58,6 +58,9 @@ function startDownload(item) {
       filename,
       // If a file with this name already exists, Firefox adds (1), (2), ... to the new one.
       conflictAction: "uniquify",
+      // Files caught in a private window are downloaded in private mode too, so
+      // the site sees the same login. (Needs "Run in Private Windows" allowed.)
+      incognito: item.incognito === true,
     })
     .then((downloadId) => {
       console.log(`Started download ${downloadId} for ${url} into ${filename}`);
@@ -82,8 +85,14 @@ export function saveNameFor(url, knownName = "") {
 }
 
 // True if this download was started by the queue itself (so it must not be caught).
+// Checks the id, the links still starting, and the links already downloading,
+// because Firefox doesn't always tell us an add-on started a download.
 export function isQueueDownload(downloadId, url) {
-  return runningDownloads.has(downloadId) || startingUrls.has(url);
+  if (runningDownloads.has(downloadId) || startingUrls.has(url)) return true;
+  for (const item of runningDownloads.values()) {
+    if (item.url === url) return true;
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,7 +182,8 @@ function retryNextFile() {
 }
 
 // True if the link is downloading right now or waiting in the queue.
-function isActiveOrQueued(url) {
+// The capture code (download-capture.js) uses this too, to spot real duplicates.
+export function isActiveOrQueued(url) {
   for (const download of runningDownloads.values()) {
     if (download.url === url) return true;
   }

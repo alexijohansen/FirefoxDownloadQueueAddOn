@@ -7,6 +7,8 @@
 // A queue item always looks like this: { url: "https://...", folder: "download_queue/..." }
 // Items caught by "Auto download link capture mode" may also carry a `filename`:
 // the name the website gave the file, used instead of guessing one from the link.
+// They may also carry `incognito: true` if they were caught in a private window,
+// so the queue downloads them in a private window too, with that window's login.
 
 import { DEFAULT_FOLDER } from "../shared/defaults.js";
 import { isValidUrl } from "../shared/url-utils.js";
@@ -84,16 +86,27 @@ export function addToQueue(links, folder = DEFAULT_FOLDER) {
 
 // Adds one download that a web page started and that we caught (see download-capture.js).
 // `filename` is the name the site chose for the file; it may be empty.
-// Returns true if it was added, false if the link was broken or already known.
-export function addCapturedDownload(url, filename, folder = DEFAULT_FOLDER) {
-  if (!isValidUrl(url) || knownUrls.has(url)) return false;
+// Returns true if it was added, false if the link is broken.
+//
+// Unlike addToQueue, this does NOT skip links in `knownUrls`. That list never
+// forgets finished files (see the TODO above), so clicking the same download
+// button a second time would otherwise be silently thrown away, even though the
+// download had already been cancelled. The capture code checks for real
+// duplicates (still waiting, retrying or downloading) before calling this.
+//
+// The queue is saved straight away rather than 50 ms later, so the options
+// page sees the new item at once and it survives a restart.
+// `incognito` is true if the download was started in a private window.
+export function addCapturedDownload(url, filename, folder = DEFAULT_FOLDER, incognito = false) {
+  if (!isValidUrl(url)) return false;
 
   knownUrls.add(url);
   const item = { url, folder };
   if (filename) item.filename = filename;
+  if (incognito) item.incognito = true;
   waiting.push(item);
 
-  queueChanged();
+  queueChanged({ saveNow: true });
   return true;
 }
 
@@ -274,5 +287,6 @@ function toQueueItem(saved) {
   }
   const item = { url: saved.url, folder: saved.folder || DEFAULT_FOLDER };
   if (saved.filename) item.filename = saved.filename;
+  if (saved.incognito) item.incognito = true;
   return item;
 }

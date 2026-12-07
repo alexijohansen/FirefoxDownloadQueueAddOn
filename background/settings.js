@@ -14,6 +14,11 @@ export const settings = {
   ...DEFAULT_SETTINGS,
   isPaused: true,
   autoCaptureDownloads: false,
+  // When (ms since 1970) capture mode last started watching: when it was
+  // switched on, or when the add-on started. Not saved. Capture mode leaves
+  // alone any download that began before this, so a download that was already
+  // running is never cancelled.
+  captureWatchingSince: Date.now(),
 };
 
 // The names of everything this file keeps track of in storage.
@@ -57,7 +62,11 @@ export function applySettingChanges(changes) {
   // Turning capture mode on or off needs no other reaction: the capture code
   // checks this value each time a download starts.
   if (changes.autoCaptureDownloads !== undefined) {
+    const wasOn = settings.autoCaptureDownloads;
     settings.autoCaptureDownloads = changes.autoCaptureDownloads.newValue === true;
+    if (settings.autoCaptureDownloads && !wasOn) {
+      settings.captureWatchingSince = Date.now();
+    }
   }
 
   return { settingsChanged, pauseChanged };
