@@ -27,6 +27,17 @@
       <div class="queue-badge" id="queue-count">0 queued</div>
     </div>
 
+    <!-- While on, downloads that pages start (for example by clicking a
+         "Download" button) are moved into the queue instead. -->
+    <label class="capture-toggle" for="auto-capture" title="While on, downloads started on web pages are cancelled and added to the queue instead">
+      <span class="capture-text">
+        <span class="capture-label">Auto download link capture mode</span>
+        <span class="capture-hint">Clicked downloads go into the queue</span>
+      </span>
+      <input type="checkbox" id="auto-capture" class="switch-input">
+      <span class="switch" aria-hidden="true"></span>
+    </label>
+
     <div class="action-section">
       <button id="toggle-pause" class="btn btn-primary">
         <span class="btn-content">

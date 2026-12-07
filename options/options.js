@@ -1,432 +1,407 @@
-// Wait for the HTML DOM to load before binding our logic
-document.addEventListener('DOMContentLoaded', () => {
-  restoreOptions();
-  refreshQueue();
+// The settings page: change the settings, see and edit the queue, add links
+// by hand, and remove files that are already downloaded.
+//
+// This page doesn't change the queue itself. It sends requests to the
+// background (see background/messages.js) and then redraws the list.
 
-  document.getElementById('options-form').addEventListener('submit', saveOptions);
-  document.getElementById('refresh-queue').addEventListener('click', refreshQueue);
-  document.getElementById('toggle-pause').addEventListener('click', togglePause);
-  document.getElementById('clear-queue').addEventListener('click', () => {
-    if (confirm("Are you sure you want to completely clear the download queue?")) {
-      browser.runtime.sendMessage({ type: "clear-queue" }).then(() => {
-        refreshQueue();
-      });
-    }
-  });
+import { DEFAULT_SETTINGS, DEFAULT_FOLDER } from "../shared/defaults.js";
+import { filenameFromUrl } from "../shared/url-utils.js";
 
-  // Folder filtering handlers
-  const folderInput = document.getElementById('folder-input');
-  const btnFilterFolder = document.getElementById('btn-filter-folder');
-  const btnFilterHistory = document.getElementById('btn-filter-history');
+// Shortcut for finding an element on this page by its id.
+const byId = (id) => document.getElementById(id);
 
-  btnFilterFolder.addEventListener('click', () => {
-    folderInput.click();
-  });
+// The settings shown as number boxes. Each box's id matches the setting's name.
+const NUMBER_SETTINGS = ["maxActiveDownloads", "downloadDelay", "retryDelay", "maxRetries"];
 
-  if (btnFilterHistory) {
-    btnFilterHistory.addEventListener('click', handleFilterHistory);
+// Module scripts run after the page's HTML has loaded, so we can start right away.
+setUpSettingsForm();
+setUpQueueButtons();
+setUpFolderCheck();
+setUpFilterBanner();
+setUpAddLinksPanel();
+openPanelFromAddress();
+loadSettings();
+refreshQueue();
+
+// Redraw the queue when it changes or the queue is paused or resumed elsewhere (e.g. in the popup).
+browser.storage.local.onChanged.addListener((changes) => {
+  if (changes.isPaused !== undefined || changes.savedDownloadQueue !== undefined) {
+    refreshQueue();
   }
-
-  folderInput.addEventListener('change', handleFolderSelected);
-
-  // Banner close & toggle
-  document.getElementById('close-banner-btn').addEventListener('click', () => {
-    document.getElementById('filter-banner').style.display = 'none';
-  });
-
-  document.getElementById('toggle-removed-btn').addEventListener('click', () => {
-    const listContainer = document.getElementById('removed-list-container');
-    const toggleBtn = document.getElementById('toggle-removed-btn');
-    if (listContainer.style.display === 'none') {
-      listContainer.style.display = 'block';
-      toggleBtn.textContent = 'Hide Details';
-    } else {
-      listContainer.style.display = 'none';
-      toggleBtn.textContent = 'Show Details';
-    }
-  });
-
-  // Add Links Panel handlers
-  const addLinksPanel = document.getElementById('add-links-panel');
-  const btnToggleAddLinks = document.getElementById('btn-toggle-add-links');
-  const closeAddLinks = document.getElementById('close-add-links');
-  const btnCancelLinks = document.getElementById('btn-cancel-links');
-  const btnSubmitLinks = document.getElementById('btn-submit-links');
-
-  btnToggleAddLinks.addEventListener('click', () => {
-    const isHidden = addLinksPanel.style.display === 'none';
-    addLinksPanel.style.display = isHidden ? 'block' : 'none';
-    if (isHidden) {
-      document.getElementById('manual-urls').focus();
-    }
-  });
-
-  closeAddLinks.addEventListener('click', () => {
-    addLinksPanel.style.display = 'none';
-  });
-
-  btnCancelLinks.addEventListener('click', () => {
-    addLinksPanel.style.display = 'none';
-  });
-
-  btnSubmitLinks.addEventListener('click', handleAddLinksSubmit);
-
-  // Queue item remove delegation
-  document.getElementById('queue-list').addEventListener('click', (e) => {
-    const removeBtn = e.target.closest('.btn-remove-item');
-    if (removeBtn) {
-      const index = parseInt(removeBtn.getAttribute('data-index'), 10);
-      if (!isNaN(index)) {
-        browser.runtime.sendMessage({ type: "remove-queue-item", index }).then(() => {
-          refreshQueue();
-        });
-      }
-    }
-  });
-
-  // Handle URL hashes for direct navigation from popup
-  handleUrlHash();
-
-  // Keep Options page in sync if storage changes (e.g. paused from popup, or queue updated)
-  browser.storage.local.onChanged.addListener((changes) => {
-    if (changes.isPaused !== undefined || changes.savedDownloadQueue !== undefined) {
-      refreshQueue();
-    }
-  });
 });
 
-function handleUrlHash() {
+// ---------------------------------------------------------------------------
+// Setting up the buttons
+// ---------------------------------------------------------------------------
+
+function setUpSettingsForm() {
+  byId("options-form").addEventListener("submit", saveSettings);
+}
+
+function setUpQueueButtons() {
+  byId("refresh-queue").addEventListener("click", refreshQueue);
+  byId("toggle-pause").addEventListener("click", togglePause);
+
+  byId("clear-queue").addEventListener("click", () => {
+    if (confirm("Are you sure you want to completely clear the download queue?")) {
+      browser.runtime.sendMessage({ type: "clear-queue" }).then(refreshQueue);
+    }
+  });
+
+  // One click handler for all the remove (x) buttons in the list, including
+  // ones added later. Each button remembers its position in `data-index`.
+  byId("queue-list").addEventListener("click", (event) => {
+    const removeButton = event.target.closest(".btn-remove-item");
+    if (!removeButton) return;
+
+    const index = parseInt(removeButton.dataset.index, 10);
+    if (!isNaN(index)) {
+      browser.runtime.sendMessage({ type: "remove-queue-item", index }).then(refreshQueue);
+    }
+  });
+}
+
+function setUpFolderCheck() {
+  // The real folder picker is a hidden file input. The visible button clicks it.
+  byId("btn-filter-folder").addEventListener("click", () => byId("folder-input").click());
+  byId("folder-input").addEventListener("change", checkPickedFolder);
+  byId("btn-filter-history").addEventListener("click", checkDownloadHistory);
+}
+
+function setUpFilterBanner() {
+  byId("close-banner-btn").addEventListener("click", () => {
+    byId("filter-banner").hidden = true;
+  });
+
+  byId("toggle-removed-btn").addEventListener("click", () => {
+    const list = byId("removed-list-container");
+    list.hidden = !list.hidden;
+    byId("toggle-removed-btn").textContent = list.hidden ? "Show Details" : "Hide Details";
+  });
+}
+
+function setUpAddLinksPanel() {
+  byId("manual-folder").value = DEFAULT_FOLDER;
+  byId("manual-folder").placeholder = DEFAULT_FOLDER;
+
+  byId("btn-toggle-add-links").addEventListener("click", () => {
+    const panel = byId("add-links-panel");
+    if (panel.hidden) {
+      showAddLinksPanel();
+    } else {
+      panel.hidden = true;
+    }
+  });
+
+  const hidePanel = () => {
+    byId("add-links-panel").hidden = true;
+  };
+  byId("close-add-links").addEventListener("click", hidePanel);
+  byId("btn-cancel-links").addEventListener("click", hidePanel);
+  byId("btn-submit-links").addEventListener("click", submitLinks);
+}
+
+function showAddLinksPanel() {
+  byId("add-links-panel").hidden = false;
+  byId("manual-urls").focus();
+}
+
+// The popup opens this page with "#filter-folder" or "#add-links" at the end of
+// the address, meaning "open this straight away".
+function openPanelFromAddress() {
   const hash = window.location.hash;
-  if (hash === '#filter-folder') {
-    // Clean hash
-    history.replaceState(null, '', window.location.pathname);
-    // Short timeout to ensure window has focused
-    setTimeout(() => {
-      document.getElementById('folder-input').click();
-    }, 150);
-  } else if (hash === '#add-links') {
-    history.replaceState(null, '', window.location.pathname);
-    setTimeout(() => {
-      document.getElementById('add-links-panel').style.display = 'block';
-      document.getElementById('manual-urls').focus();
-    }, 100);
+  if (hash !== "#filter-folder" && hash !== "#add-links") return;
+
+  // Remove the "#..." so a page reload doesn't open it again.
+  history.replaceState(null, "", window.location.pathname);
+
+  // Wait a moment so the new tab has focus before opening anything.
+  if (hash === "#filter-folder") {
+    setTimeout(() => byId("folder-input").click(), 150);
+  } else {
+    setTimeout(showAddLinksPanel, 100);
   }
 }
 
-function handleFolderSelected(e) {
-  const input = e.target;
-  const files = input.files;
-  if (!files || files.length === 0) return;
+// ---------------------------------------------------------------------------
+// Settings
+// ---------------------------------------------------------------------------
 
-  const btnFilter = document.getElementById('btn-filter-folder');
-  const originalText = btnFilter.innerHTML;
-  btnFilter.disabled = true;
-  btnFilter.textContent = 'Scanning files...';
+// Fills in the form with the saved settings (or the defaults if never saved).
+function loadSettings() {
+  browser.storage.local.get(DEFAULT_SETTINGS).then((saved) => {
+    for (const name of NUMBER_SETTINGS) {
+      byId(name).value = saved[name];
+    }
+    byId("scrapeExtensions").value = saved.scrapeExtensions.join(", ");
+  });
+}
 
-  // Extract metadata without loading file content into memory
-  const fileData = Array.from(files).map(f => ({
-    name: f.name,
-    relativePath: f.webkitRelativePath,
-    size: f.size
-  }));
+// Saves the form. The background notices the change and uses the new values straight away.
+function saveSettings(event) {
+  event.preventDefault(); // stop the browser reloading the page
 
-  // Identify folder name
-  let folderName = "selected folder";
-  if (files[0] && files[0].webkitRelativePath) {
-    folderName = files[0].webkitRelativePath.split('/')[0] || folderName;
+  const newSettings = {};
+  for (const name of NUMBER_SETTINGS) {
+    newSettings[name] = parseInt(byId(name).value, 10);
   }
 
-  browser.runtime.sendMessage({
-    type: "filter-queue-by-files",
-    files: fileData
-  }).then(response => {
-    btnFilter.disabled = false;
-    btnFilter.innerHTML = originalText;
-    input.value = ''; // Reset so the same folder can be re-selected if files change
+  // "mp4, .mkv" becomes [".mp4", ".mkv"]: split on commas, trim, add missing dots.
+  newSettings.scrapeExtensions = byId("scrapeExtensions")
+    .value.split(",")
+    .map((ext) => ext.trim())
+    .filter((ext) => ext.length > 0)
+    .map((ext) => (ext.startsWith(".") ? ext : `.${ext}`));
 
-    if (!response || !response.success) {
-      showFilterBanner("Error Filtering Folder", "Could not process folder files.", []);
-      return;
-    }
-
-    showFilterBanner(
-      `Folder Scan: "${folderName}"`,
-      response,
-      response.removedItems || []
-    );
-
-    refreshQueue();
-  }).catch(err => {
-    btnFilter.disabled = false;
-    btnFilter.innerHTML = originalText;
-    input.value = '';
-    console.error("Filter error:", err);
-    showFilterBanner("Error", `An error occurred: ${err.message}`, []);
+  browser.storage.local.set(newSettings).then(() => {
+    showStatus(byId("status"), "Options saved.", { hideAfter: 2000 });
   });
 }
 
-function handleFilterHistory() {
-  const btn = document.getElementById('btn-filter-history');
-  const originalText = btn.innerHTML;
-  btn.disabled = true;
-  btn.textContent = 'Checking...';
-
-  browser.runtime.sendMessage({ type: "filter-queue-by-history" }).then(response => {
-    btn.disabled = false;
-    btn.innerHTML = originalText;
-
-    if (!response || !response.success) {
-      showFilterBanner("History Check", "Could not check download history.", []);
-      return;
-    }
-
-    showFilterBanner(
-      "Firefox Download History Check",
-      response,
-      response.removedItems || []
-    );
-
-    refreshQueue();
-  }).catch(err => {
-    btn.disabled = false;
-    btn.innerHTML = originalText;
-    console.error("History filter error:", err);
-    showFilterBanner("Error", `An error occurred: ${err.message}`, []);
+// Pause and resume work by flipping `isPaused` in storage; the background reacts to it.
+function togglePause() {
+  browser.storage.local.get({ isPaused: true }).then((saved) => {
+    browser.storage.local.set({ isPaused: !saved.isPaused });
   });
 }
 
-function showFilterBanner(title, result, removedItems) {
-  const banner = document.getElementById('filter-banner');
-  const bannerTitle = document.getElementById('filter-banner-title');
-  const bannerDesc = document.getElementById('filter-banner-desc');
-  const toggleBtn = document.getElementById('toggle-removed-btn');
-  const listContainer = document.getElementById('removed-list-container');
-  const removedList = document.getElementById('removed-list');
+// ---------------------------------------------------------------------------
+// The queue list
+// ---------------------------------------------------------------------------
 
-  banner.style.display = 'flex';
-  bannerTitle.textContent = title;
+// Asks the background for the queue and redraws the list, the count and the pause button.
+function refreshQueue() {
+  browser.runtime
+    .sendMessage({ type: "get-queue" })
+    .then((response) => {
+      const items = (response && response.queue) || [];
+      const isPaused = response && response.isPaused !== undefined ? response.isPaused : true;
 
-  if (typeof result === 'string') {
-    bannerDesc.textContent = result;
-    toggleBtn.style.display = 'none';
-    listContainer.style.display = 'none';
+      showQueueCount(items.length, isPaused);
+      showPauseButton(isPaused);
+      showQueueItems(items);
+    })
+    .catch((error) => {
+      console.error("Error fetching queue:", error);
+      const errorRow = document.createElement("li");
+      errorRow.className = "empty-state error";
+      errorRow.textContent = "Error loading queue. Is the extension running?";
+      byId("queue-list").replaceChildren(errorRow);
+    });
+}
+
+function showQueueCount(count, isPaused) {
+  const badge = byId("queue-badge-count");
+  badge.textContent = `${count} queued`;
+  badge.classList.toggle("paused", isPaused);
+}
+
+function showPauseButton(isPaused) {
+  const button = byId("toggle-pause");
+  button.textContent = isPaused ? "Resume Queue" : "Pause Queue";
+  button.className = isPaused ? "btn primary" : "btn secondary";
+}
+
+function showQueueItems(items) {
+  const list = byId("queue-list");
+
+  if (items.length === 0) {
+    list.replaceChildren(copyTemplate("queue-empty-template"));
     return;
   }
 
-  const { totalScanned, skippedIncomplete, removedCount, remainingCount } = result;
+  list.replaceChildren(...items.map(makeQueueRow));
+}
 
-  let desc = `Scanned ${totalScanned} file(s) in folder. Removed ${removedCount} already-downloaded file(s) from the queue. ${remainingCount} file(s) remain to download.`;
-  if (skippedIncomplete > 0) {
-    desc += ` (Skipped ${skippedIncomplete} incomplete or empty file(s) so they can complete).`;
-  }
-  bannerDesc.textContent = desc;
+// Builds one row of the queue list from the template in options.html.
+// Text is set with textContent, so a strange link can never inject HTML.
+function makeQueueRow(item, index) {
+  const row = copyTemplate("queue-item-template");
+  const filename = filenameFromUrl(item.url) || item.url;
 
-  if (removedItems && removedItems.length > 0) {
-    removedList.innerHTML = '';
-    removedItems.forEach(item => {
-      const li = document.createElement('li');
-      li.textContent = item.filename || item.url;
-      li.title = item.url;
-      removedList.appendChild(li);
-    });
-    toggleBtn.style.display = 'inline-block';
-    toggleBtn.textContent = `Show Removed Files (${removedItems.length})`;
-    listContainer.style.display = 'none';
-  } else {
-    toggleBtn.style.display = 'none';
-    listContainer.style.display = 'none';
+  row.querySelector(".queue-index").textContent = `#${index + 1}`;
+
+  const filenameEl = row.querySelector(".queue-filename");
+  filenameEl.textContent = filename;
+  filenameEl.title = filename;
+
+  row.querySelector(".queue-folder-badge").textContent = `📁 ${item.folder}`;
+
+  const urlEl = row.querySelector(".queue-url");
+  urlEl.textContent = item.url;
+  urlEl.title = item.url;
+
+  row.querySelector(".btn-remove-item").dataset.index = index;
+  return row;
+}
+
+// Returns a fresh copy of the first element inside a <template>.
+function copyTemplate(id) {
+  return byId(id).content.firstElementChild.cloneNode(true);
+}
+
+// ---------------------------------------------------------------------------
+// Removing files that are already downloaded
+// ---------------------------------------------------------------------------
+
+// Runs after the user picks a folder. Only file names, paths and sizes are
+// sent to the background; the files themselves are never read.
+async function checkPickedFolder(event) {
+  const input = event.target;
+  const files = Array.from(input.files || []);
+  if (files.length === 0) return;
+
+  const fileInfo = files.map((file) => ({
+    name: file.name,
+    relativePath: file.webkitRelativePath,
+    size: file.size,
+  }));
+  const folderName = (files[0].webkitRelativePath || "").split("/")[0] || "selected folder";
+
+  try {
+    const response = await withBusyButton(byId("btn-filter-folder"), "Scanning files...", () =>
+      browser.runtime.sendMessage({ type: "filter-queue-by-files", files: fileInfo })
+    );
+
+    if (!response || !response.success) {
+      showFilterMessage("Error Filtering Folder", "Could not process folder files.");
+      return;
+    }
+    showFilterResult(`Folder Scan: "${folderName}"`, response);
+    refreshQueue();
+  } catch (err) {
+    console.error("Filter error:", err);
+    showFilterMessage("Error", `An error occurred: ${err.message}`);
+  } finally {
+    input.value = ""; // so picking the same folder again still counts as a change
   }
 }
 
-function handleAddLinksSubmit() {
-  const urlsText = document.getElementById('manual-urls').value;
-  const folderInput = document.getElementById('manual-folder').value.trim() || "download_queue";
-  const keepPaused = document.getElementById('add-paused-check').checked;
-  const statusEl = document.getElementById('add-links-status');
+async function checkDownloadHistory() {
+  try {
+    const response = await withBusyButton(byId("btn-filter-history"), "Checking...", () =>
+      browser.runtime.sendMessage({ type: "filter-queue-by-history" })
+    );
 
-  // Parse links by line or whitespace
-  const links = urlsText
-    .split(/[\r\n\s]+/)
-    .map(s => s.trim())
-    .filter(s => s.length > 0 && (s.startsWith('http://') || s.startsWith('https://') || s.startsWith('ftp://')));
+    if (!response || !response.success) {
+      showFilterMessage("History Check", "Could not check download history.");
+      return;
+    }
+    showFilterResult("Firefox Download History Check", response);
+    refreshQueue();
+  } catch (err) {
+    console.error("History filter error:", err);
+    showFilterMessage("Error", `An error occurred: ${err.message}`);
+  }
+}
+
+// Greys out a button and shows `busyText` on it while `task` runs,
+// then puts the button back the way it was.
+async function withBusyButton(button, busyText, task) {
+  const originalContent = button.innerHTML;
+  button.disabled = true;
+  button.textContent = busyText;
+  try {
+    return await task();
+  } finally {
+    button.disabled = false;
+    button.innerHTML = originalContent;
+  }
+}
+
+// Shows the result banner with a plain message (used for errors).
+function showFilterMessage(title, text) {
+  byId("filter-banner").hidden = false;
+  byId("filter-banner-title").textContent = title;
+  byId("filter-banner-desc").textContent = text;
+  byId("toggle-removed-btn").hidden = true;
+  byId("removed-list-container").hidden = true;
+}
+
+// Shows the result banner with what was scanned and removed, plus a
+// "Show Removed Files" button that lists the removed files.
+function showFilterResult(title, result) {
+  const { totalScanned, skippedIncomplete, removedCount, remainingCount } = result;
+  const removedItems = result.removedItems || [];
+
+  let summary =
+    `Scanned ${totalScanned} file(s) in folder. ` +
+    `Removed ${removedCount} already-downloaded file(s) from the queue. ` +
+    `${remainingCount} file(s) remain to download.`;
+  if (skippedIncomplete > 0) {
+    summary += ` (Skipped ${skippedIncomplete} incomplete or empty file(s) so they can complete).`;
+  }
+  showFilterMessage(title, summary);
+
+  if (removedItems.length === 0) return;
+
+  const rows = removedItems.map((item) => {
+    const row = document.createElement("li");
+    row.textContent = item.filename || item.url;
+    row.title = item.url;
+    return row;
+  });
+  byId("removed-list").replaceChildren(...rows);
+
+  const toggleButton = byId("toggle-removed-btn");
+  toggleButton.hidden = false;
+  toggleButton.textContent = `Show Removed Files (${removedItems.length})`;
+}
+
+// ---------------------------------------------------------------------------
+// Adding links by hand
+// ---------------------------------------------------------------------------
+
+function submitLinks() {
+  const statusEl = byId("add-links-status");
+  const folder = byId("manual-folder").value.trim() || DEFAULT_FOLDER;
+
+  // One link per line (spaces work too). Anything that isn't a web link is ignored.
+  const links = byId("manual-urls")
+    .value.split(/[\r\n\s]+/)
+    .map((text) => text.trim())
+    .filter((text) => /^(https?|ftp):\/\//.test(text));
 
   if (links.length === 0) {
-    statusEl.textContent = 'Please enter at least one valid HTTP/HTTPS URL.';
-    statusEl.style.color = '#d73a49';
-    statusEl.classList.add('visible');
+    showStatus(statusEl, "Please enter at least one valid HTTP/HTTPS URL.", { isError: true });
     return;
   }
 
-  if (keepPaused) {
+  if (byId("add-paused-check").checked) {
     browser.storage.local.set({ isPaused: true });
   }
 
-  browser.runtime.sendMessage({
-    type: "add-links",
-    links: links,
-    folder: folderInput
-  }).then(response => {
-    if (response) {
-      statusEl.textContent = `Added ${response.addedCount} links to queue (${response.skippedCount} skipped/duplicate).`;
-      statusEl.style.color = 'var(--success-color)';
-      statusEl.classList.add('visible');
-      document.getElementById('manual-urls').value = '';
+  browser.runtime
+    .sendMessage({ type: "add-links", links, folder })
+    .then((response) => {
+      if (!response) return;
+
+      showStatus(
+        statusEl,
+        `Added ${response.addedCount} links to queue (${response.skippedCount} skipped/duplicate).`,
+        { hideAfter: 2000 }
+      );
+      byId("manual-urls").value = "";
       refreshQueue();
 
+      // Close the panel together with the message.
       setTimeout(() => {
-        statusEl.classList.remove('visible');
-        document.getElementById('add-links-panel').style.display = 'none';
+        byId("add-links-panel").hidden = true;
       }, 2000);
-    }
-  }).catch(err => {
-    statusEl.textContent = 'Error adding links.';
-    statusEl.style.color = '#d73a49';
-    statusEl.classList.add('visible');
-  });
-}
-
-function extractFilename(url) {
-  try {
-    const pathname = new URL(url).pathname;
-    const rawName = pathname.split('/').pop();
-    const decodedName = decodeURIComponent(rawName || "");
-    return decodedName || url;
-  } catch (e) {
-    return url;
-  }
-}
-
-function togglePause() {
-  browser.storage.local.get({ isPaused: true }).then(res => {
-    const nextState = !res.isPaused;
-    browser.storage.local.set({ isPaused: nextState });
-  });
-}
-
-// Helper to load current values from Extension Native Storage (which persists across Firefox sessions)
-function restoreOptions() {
-  browser.storage.local.get({
-    maxActiveDownloads: 1,
-    downloadDelay: 5000,
-    retryDelay: 30000,
-    maxRetries: 10,
-    scrapeExtensions: [".zip", ".7z", ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv"]
-  }).then((res) => {
-    document.getElementById('maxActiveDownloads').value = res.maxActiveDownloads;
-    document.getElementById('downloadDelay').value = res.downloadDelay;
-    document.getElementById('retryDelay').value = res.retryDelay;
-    document.getElementById('maxRetries').value = res.maxRetries;
-    document.getElementById('scrapeExtensions').value = res.scrapeExtensions.join(', ');
-  });
-}
-
-function saveOptions(e) {
-  e.preventDefault();
-  
-  const maxActiveDownloads = parseInt(document.getElementById('maxActiveDownloads').value, 10);
-  const downloadDelay = parseInt(document.getElementById('downloadDelay').value, 10);
-  const retryDelay = parseInt(document.getElementById('retryDelay').value, 10);
-  const maxRetries = parseInt(document.getElementById('maxRetries').value, 10);
-  
-  // Create array from comma separated string
-  const extInput = document.getElementById('scrapeExtensions').value;
-  const scrapeExtensions = extInput.split(',')
-    .map(s => s.trim())
-    .filter(s => s.length > 0)
-    .map(s => s.startsWith('.') ? s : `.${s}`); // Ensure extensions start with dot
-
-  // Securely persist into local database
-  browser.storage.local.set({
-    maxActiveDownloads,
-    downloadDelay,
-    retryDelay,
-    maxRetries,
-    scrapeExtensions
-  }).then(() => {
-    const status = document.getElementById('status');
-    status.textContent = 'Options saved.';
-    status.classList.add('visible');
-    setTimeout(() => {
-      status.classList.remove('visible');
-    }, 2000);
-  });
-}
-
-function refreshQueue() {
-  browser.runtime.sendMessage({ type: "get-queue" }).then(response => {
-    const queueList = document.getElementById('queue-list');
-    queueList.innerHTML = ''; // Clear current
-
-    const queueLength = response && response.queue ? response.queue.length : 0;
-    const isPaused = response && response.isPaused !== undefined ? response.isPaused : true;
-
-    // Update queue badge pill
-    const badge = document.getElementById('queue-badge-count');
-    if (badge) {
-      badge.textContent = `${queueLength} queued`;
-      if (isPaused) {
-        badge.classList.add('paused');
-      } else {
-        badge.classList.remove('paused');
-      }
-    }
-
-    // Sync the Pause/Resume button text and styling
-    const toggleBtn = document.getElementById('toggle-pause');
-    if (toggleBtn) {
-      if (isPaused) {
-        toggleBtn.textContent = 'Resume Queue';
-        toggleBtn.className = 'btn primary';
-      } else {
-        toggleBtn.textContent = 'Pause Queue';
-        toggleBtn.className = 'btn secondary';
-      }
-    }
-
-    if (!response || !response.queue || response.queue.length === 0) {
-      const li = document.createElement('li');
-      li.className = 'empty-state';
-      li.innerHTML = `
-        <div class="empty-state-icon">📥</div>
-        <div class="empty-state-title">Queue is currently empty</div>
-        <div class="empty-state-subtitle">Use <strong>Add Links</strong> above, right-click file links on any page, or press <kbd>Ctrl+Shift+Y</kbd> to scrape video links.</div>
-      `;
-      queueList.appendChild(li);
-      return;
-    }
-
-    response.queue.forEach((item, index) => {
-      const li = document.createElement('li');
-      li.className = 'queue-item';
-
-      const url = typeof item === "string" ? item : item.url;
-      const folder = typeof item === "string" ? "download_queue" : (item.folder || "download_queue");
-      const filename = extractFilename(url);
-
-      li.innerHTML = `
-        <div class="queue-item-main">
-          <div class="queue-item-header">
-            <span class="queue-index">#${index + 1}</span>
-            <span class="queue-filename" title="${filename}">${filename}</span>
-            <span class="queue-folder-badge" title="Destination folder">📁 ${folder}</span>
-          </div>
-          <div class="queue-url" title="${url}">${url}</div>
-        </div>
-        <div class="queue-item-actions">
-          <button class="btn-icon-danger btn-remove-item" data-index="${index}" title="Remove from queue">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" y1="6" x2="6" y2="18"></line>
-              <line x1="6" y1="6" x2="18" y2="18"></line>
-            </svg>
-          </button>
-        </div>
-      `;
-
-      queueList.appendChild(li);
+    })
+    .catch(() => {
+      showStatus(statusEl, "Error adding links.", { isError: true });
     });
-  }).catch(error => {
-    console.error("Error fetching queue:", error);
-    const queueList = document.getElementById('queue-list');
-    queueList.innerHTML = '<li class="empty-state" style="color: #d73a49;">Error loading queue. Is the extension running?</li>';
-  });
+}
+
+// Shows a short message next to a button, in red for errors.
+// With `hideAfter`, the message fades out after that many milliseconds.
+function showStatus(element, text, { isError = false, hideAfter = 0 } = {}) {
+  element.textContent = text;
+  element.classList.toggle("error", isError);
+  element.classList.add("visible");
+
+  if (hideAfter > 0) {
+    setTimeout(() => element.classList.remove("visible"), hideAfter);
+  }
 }

@@ -1,4 +1,10 @@
+/* Elements with the "hidden" attribute stay hidden, even if a class below gives them a display style. */
+[hidden] {
+  display: none !important;
+}
+
 :root {
+  --error-color: #d73a49;
   --bg-color: #f9f9fb;
   --card-bg: #ffffff;
   --text-main: #15141a;
@@ -461,6 +467,11 @@ small {
 
 .status-message.visible {
   opacity: 1;
+}
+
+.status-message.error,
+.empty-state.error {
+  color: var(--error-color);
 }
 
 /* Queue Container and Items */

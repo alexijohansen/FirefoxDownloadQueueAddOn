@@ -1,73 +1,67 @@
-function scrapeLinksAndSend(usaOnly = false) {
-  // We retrieve the accepted file types dynamically directly from the browser's persistent storage
-  browser.storage.local.get({ scrapeExtensions: [".zip",".7z" , ".mp4", ".mkv", ".avi", ".mov", ".webm", ".flv"] }).then(res => {
-    const videoExtensions = res.scrapeExtensions;
+// Runs inside every web page you open. It does two small jobs for the background:
+//  1. Collects the file links on the page when you choose "Queue All Video Links"
+//     or press Ctrl+Shift+Y.
+//  2. Remembers the text of the last link you right-clicked, so a folder
+//     download can be named after it.
 
-    // Grab all explicit links (<a> tags) from the webpage DOM
-    const allLinks = Array.from(document.querySelectorAll("a[href]"))
-    .map(a => a.href)
-    .filter(href => {
-      try {
-        if (!href.startsWith("http")) return false;
+// ---------------------------------------------------------------------------
+// 1. Collecting file links
+// ---------------------------------------------------------------------------
 
-        const url = new URL(href);
-        const pathname = decodeURIComponent(url.pathname).toLowerCase();
+// Returns every web link on the page whose file name ends in one of `extensions`,
+// with duplicates removed.
+function findFileLinks(extensions) {
+  const links = Array.from(document.querySelectorAll("a[href]"))
+    .map((a) => a.href)
+    .filter((href) => href.startsWith("http") && endsWithExtension(href, extensions));
 
-        const matchesExtension = videoExtensions.some(ext => pathname.endsWith(ext));
-
-        if (!matchesExtension) return false;
-
-        if (usaOnly) {
-          return decodeURIComponent(href).includes("d3g");
-        }
-
-        return true;
-      } catch (e) {
-        return false;
-      }
-    });
-
-    // Remove duplicates found on the page
-    const uniqueLinks = [...new Set(allLinks)];
-
-    // Once links are collected, pass the payload globally to the background script process
-    browser.runtime.sendMessage({
-      type: "video-links",
-      links: uniqueLinks,
-      usaOnly
-    });
-  });
+  return [...new Set(links)];
 }
 
-let lastRightClickedText = null;
-let lastRightClickedUrl = null;
-
-document.addEventListener("contextmenu", (event) => {
-  const link = event.target.closest("a");
-  if (link) {
-    lastRightClickedText = link.innerText.trim();
-    lastRightClickedUrl = link.href;
+function endsWithExtension(href, extensions) {
+  try {
+    const path = decodeURIComponent(new URL(href).pathname).toLowerCase();
+    return extensions.some((ext) => path.endsWith(ext));
+  } catch (e) {
+    return false; // the link can't be read, so skip it
   }
-}, true);
+}
 
-// --- Listen for messages from background ---
-// This listens for direct tab commands fired off by our background Keyboard Shortcuts or Context Menus.
-browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+// ---------------------------------------------------------------------------
+// 2. Remembering the last right-clicked link
+// ---------------------------------------------------------------------------
 
+let lastRightClicked = { url: null, text: null };
+
+document.addEventListener(
+  "contextmenu",
+  (event) => {
+    const link = event.target.closest("a");
+    if (link) {
+      lastRightClicked = { url: link.href, text: link.innerText.trim() };
+    }
+  },
+  true
+);
+
+// ---------------------------------------------------------------------------
+// Requests from the background
+// ---------------------------------------------------------------------------
+
+browser.runtime.onMessage.addListener((message) => {
   if (message.type === "scrape-links") {
-    scrapeLinksAndSend(false);
-  }
-
-  if (message.type === "scrape-links-usa") {
-    scrapeLinksAndSend(true);
+    browser.runtime.sendMessage({
+      type: "page-links",
+      links: findFileLinks(message.extensions),
+      usaOnly: message.usaOnly,
+    });
+    return undefined;
   }
 
   if (message.type === "get-link-text") {
-    if (lastRightClickedUrl === message.url) {
-      sendResponse({ text: lastRightClickedText });
-    } else {
-      sendResponse({ text: null });
-    }
+    const text = lastRightClicked.url === message.url ? lastRightClicked.text : null;
+    return Promise.resolve({ text });
   }
 
+  return undefined;
 });

@@ -84,7 +84,7 @@
             </button>
             <button id="clear-queue" class="btn danger">Clear Queue</button>
             <button id="refresh-queue" class="btn secondary">Refresh</button>
-            <input type="file" id="folder-input" webkitdirectory directory multiple style="display: none;">
+            <input type="file" id="folder-input" webkitdirectory directory multiple hidden>
           </div>
         </div>
 
@@ -93,24 +93,24 @@
         </div>
 
         <!-- Filter Status Alert Banner -->
-        <div id="filter-banner" class="alert-banner" style="display: none;">
+        <div id="filter-banner" class="alert-banner" hidden>
           <div class="alert-icon" id="filter-banner-icon">📁</div>
           <div class="alert-body">
             <div id="filter-banner-title" class="alert-title">Folder Filter Result</div>
             <div id="filter-banner-desc" class="alert-desc"></div>
-            <div id="removed-list-container" class="removed-list-container" style="display: none;">
+            <div id="removed-list-container" class="removed-list-container" hidden>
               <div class="removed-list-heading">Removed already-downloaded files:</div>
               <ul id="removed-list" class="removed-list"></ul>
             </div>
           </div>
           <div class="alert-actions">
-            <button id="toggle-removed-btn" class="btn-sm btn-link" style="display: none;">Show Details</button>
+            <button id="toggle-removed-btn" class="btn-sm btn-link" hidden>Show Details</button>
             <button id="close-banner-btn" class="btn-close" title="Dismiss">✕</button>
           </div>
         </div>
 
         <!-- Add Links Collapsible Panel -->
-        <div id="add-links-panel" class="collapsible-panel" style="display: none;">
+        <div id="add-links-panel" class="collapsible-panel" hidden>
           <div class="panel-header">
             <h3>Add Links to Queue</h3>
             <button id="close-add-links" class="btn-close" title="Close">✕</button>
@@ -122,7 +122,7 @@
           <div class="form-row">
             <div class="form-group" style="flex: 1;">
               <label for="manual-folder">Destination Subfolder:</label>
-              <input type="text" id="manual-folder" value="download_queue" placeholder="download_queue">
+              <input type="text" id="manual-folder">
             </div>
             <div class="form-group-checkbox">
               <label>
@@ -142,9 +142,40 @@
             <li class="empty-state">Queue is currently empty</li>
           </ul>
         </div>
+
+        <!-- Copied by options.js for each file in the queue. -->
+        <template id="queue-item-template">
+          <li class="queue-item">
+            <div class="queue-item-main">
+              <div class="queue-item-header">
+                <span class="queue-index"></span>
+                <span class="queue-filename"></span>
+                <span class="queue-folder-badge" title="Destination folder"></span>
+              </div>
+              <div class="queue-url"></div>
+            </div>
+            <div class="queue-item-actions">
+              <button class="btn-icon-danger btn-remove-item" title="Remove from queue">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+              </button>
+            </div>
+          </li>
+        </template>
+
+        <!-- Shown by options.js when the queue is empty. -->
+        <template id="queue-empty-template">
+          <li class="empty-state">
+            <div class="empty-state-icon">📥</div>
+            <div class="empty-state-title">Queue is currently empty</div>
+            <div class="empty-state-subtitle">Use <strong>Add Links</strong> above, right-click file links on any page, or press <kbd>Ctrl+Shift+Y</kbd> to scrape video links.</div>
+          </li>
+        </template>
       </section>
     </main>
   </div>
-  <script src="options.js"></script>
+  <script type="module" src="options.js"></script>
 </body>
 </html>
